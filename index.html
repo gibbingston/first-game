@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Modern Minesweeper</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700;900&display=swap');
+        
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0f172a;
+            color: white;
+            touch-action: none; /* Prevent zooming and scrolling during game */
+            user-select: none;
+        }
+
+        .cell {
+            aspect-ratio: 1 / 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            transition: all 0.05s;
+            font-weight: 900;
+            font-size: 1.25rem;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        .cell-hidden {
+            background-color: #334155;
+            box-shadow: inset -3px -3px 0px rgba(0,0,0,0.2), inset 3px 3px 0px rgba(255,255,255,0.1);
+        }
+
+        .cell-hidden:active {
+            background-color: #475569;
+            box-shadow: inset 1px 1px 0px rgba(0,0,0,0.2);
+        }
+
+        .cell-revealed {
+            background-color: #1e293b;
+            box-shadow: inset 1px 1px 2px rgba(0,0,0,0.5);
+        }
+
+        .num-1 { color: #3b82f6; }
+        .num-2 { color: #22c55e; }
+        .num-3 { color: #ef4444; }
+        .num-4 { color: #a855f7; }
+        .num-5 { color: #f59e0b; }
+        .num-6 { color: #06b6d4; }
+        .num-7 { color: #ec4899; }
+        .num-8 { color: #94a3b8; }
+
+        .mine-hit { background-color: #b91c1c !important; }
+
+        @media (max-width: 640px) {
+            .cell { font-size: 1rem; }
+        }
+
+        /* Prevent system context menu on long press */
+        * { -webkit-touch-callout: none; }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col items-center justify-center p-4">
+
+    <!-- Game Header -->
+    <div class="w-full max-w-md mb-6 space-y-4">
+        <div class="flex justify-between items-center bg-slate-800 p-4 rounded-xl border border-slate-700 shadow-xl">
+            <div class="text-center min-w-[60px]">
+                <p class="text-xs uppercase text-slate-400 font-bold">Mines</p>
+                <p id="mine-count" class="text-2xl font-black text-red-500 font-mono">000</p>
+            </div>
+            <button id="reset-btn" class="bg-slate-700 hover:bg-slate-600 p-2 rounded-lg transition-colors border border-slate-600 active:scale-95">
+                <span id="face" class="text-3xl">🙂</span>
+            </button>
+            <div class="text-center min-w-[60px]">
+                <p class="text-xs uppercase text-slate-400 font-bold">Time</p>
+                <p id="timer" class="text-2xl font-black text-red-500 font-mono">000</p>
+            </div>
+        </div>
+
+        <div class="flex gap-2">
+            <button onclick="setDifficulty('easy')" class="flex-1 py-2 rounded bg-slate-800 border border-slate-700 text-xs font-bold hover:bg-slate-700 active:bg-slate-600">EASY</button>
+            <button onclick="setDifficulty('medium')" class="flex-1 py-2 rounded bg-slate-800 border border-slate-700 text-xs font-bold hover:bg-slate-700 active:bg-slate-600">MED</button>
+            <button onclick="setDifficulty('hard')" class="flex-1 py-2 rounded bg-slate-800 border border-slate-700 text-xs font-bold hover:bg-slate-700 active:bg-slate-600">HARD</button>
+        </div>
+    </div>
+
+    <!-- Game Board -->
+    <div id="board" class="grid gap-1 bg-slate-700 p-1 rounded shadow-2xl border-4 border-slate-800 mx-auto"></div>
+
+    <!-- Controls Hint -->
+    <div class="mt-6 text-slate-500 text-sm text-center">
+        <p class="hidden md:block">Left Click: Reveal | Right Click: Flag</p>
+        <p class="md:hidden">Tap: Reveal | Long-press: Flag</p>
+    </div>
+
+    <script>
+        const CONFIGS = {
+            easy: { rows: 9, cols: 9, mines: 10 },
+            medium: { rows: 16, cols: 16, mines: 40 },
+            hard: { rows: 16, cols: 30, mines: 99 }
+        };
+
+        let currentDifficulty = 'easy';
+        let board = [];
+        let revealedCount = 0;
+        let flagsUsed = 0;
+        let timer = 0;
+        let timerInterval = null;
+        let gameActive = false;
+        let firstClick = true;
+
+        const boardEl = document.getElementById('board');
+        const mineCountEl = document.getElementById('mine-count');
+        const timerEl = document.getElementById('timer');
+        const faceEl = document.getElementById('face');
+        const resetBtn = document.getElementById('reset-btn');
+
+        function initGame() {
+            const { rows, cols, mines } = CONFIGS[currentDifficulty];
+            board = [];
+            revealedCount = 0;
+            flagsUsed = 0;
+            timer = 0;
+            gameActive = true;
+            firstClick = true;
+            clearInterval(timerInterval);
+            timerInterval = null;
+            
+            faceEl.innerText = '🙂';
+            timerEl.innerText = '000';
+            updateMineDisplay();
+
+            boardEl.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+            boardEl.innerHTML = '';
+            
+            const boardWidth = currentDifficulty === 'hard' ? 'max-content' : '100%';
+            boardEl.style.width = boardWidth;
+            boardEl.style.maxWidth = '100vw';
+
+            for (let r = 0; r < rows; r++) {
+                board[r] = [];
+                for (let c = 0; c < cols; c++) {
+                    const cellEl = document.createElement('div');
+                    cellEl.className = 'cell cell-hidden rounded-sm';
+                    
+                    // Interaction state
+                    let pressTimer;
+                    let isLongPress = false;
+
+                    const onPointerDown = (e) => {
+                        if (!gameActive) return;
+                        isLongPress = false;
+                        pressTimer = setTimeout(() => {
+                            isLongPress = true;
+                            toggleFlag(r, c);
+                        }, 500);
+                    };
+
+                    const onPointerUp = (e) => {
+                        clearTimeout(pressTimer);
+                        if (!isLongPress && e.button !== 2) {
+                            handleCellClick(r, c);
+                        }
+                    };
+
+                    cellEl.oncontextmenu = (e) => e.preventDefault();
+                    
+                    // Use modern pointer events for both touch and mouse
+                    cellEl.addEventListener('pointerdown', onPointerDown);
+                    cellEl.addEventListener('pointerup', onPointerUp);
+                    cellEl.addEventListener('pointerleave', () => clearTimeout(pressTimer));
+
+                    // Right click specific
+                    cellEl.addEventListener('mousedown', (e) => {
+                        if (e.button === 2) toggleFlag(r, c);
+                    });
+
+                    boardEl.appendChild(cellEl);
+                    board[r][c] = {
+                        mine: false,
+                        revealed: false,
+                        flagged: false,
+                        neighborCount: 0,
+                        element: cellEl
+                    };
+                }
+            }
+        }
+
+        function setDifficulty(diff) {
+            currentDifficulty = diff;
+            initGame();
+        }
+
+        function updateMineDisplay() {
+            const total = CONFIGS[currentDifficulty].mines;
+            mineCountEl.innerText = String(Math.max(0, total - flagsUsed)).padStart(3, '0');
+        }
+
+        function placeMines(excludeR, excludeC) {
+            const { rows, cols, mines } = CONFIGS[currentDifficulty];
+            let placed = 0;
+            while (placed < mines) {
+                let r = Math.floor(Math.random() * rows);
+                let c = Math.floor(Math.random() * cols);
+                
+                // Ensure a 3x3 safe area around the first click
+                const isSafe = Math.abs(r - excludeR) <= 1 && Math.abs(c - excludeC) <= 1;
+                if (!board[r][c].mine && !isSafe) {
+                    board[r][c].mine = true;
+                    placed++;
+                }
+            }
+
+            for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                    if (!board[r][c].mine) {
+                        board[r][c].neighborCount = getNeighbors(r, c).filter(n => n.mine).length;
+                    }
+                }
+            }
+        }
+
+        function getNeighbors(r, c) {
+            const { rows, cols } = CONFIGS[currentDifficulty];
+            const neighbors = [];
+            for (let dr = -1; dr <= 1; dr++) {
+                for (let dc = -1; dc <= 1; dc++) {
+                    if (dr === 0 && dc === 0) continue;
+                    const nr = r + dr, nc = c + dc;
+                    if (nr >= 0 && nr < rows && nc >= 0 && nc < cols) {
+                        neighbors.push({ ...board[nr][nc], r: nr, c: nc });
+                    }
+                }
+            }
+            return neighbors;
+        }
+
+        function startTimer() {
+            if (timerInterval) return;
+            timerInterval = setInterval(() => {
+                timer++;
+                timerEl.innerText = String(Math.min(999, timer)).padStart(3, '0');
+            }, 1000);
+        }
+
+        function handleCellClick(r, c) {
+            if (!gameActive || board[r][c].flagged || board[r][c].revealed) return;
+
+            if (firstClick) {
+                firstClick = false;
+                placeMines(r, c);
+                startTimer();
+            }
+
+            if (board[r][c].mine) {
+                gameOver(false, r, c);
+                return;
+            }
+
+            revealCell(r, c);
+
+            const { rows, cols, mines } = CONFIGS[currentDifficulty];
+            if (revealedCount === (rows * cols) - mines) {
+                gameOver(true);
+            }
+        }
+
+        function toggleFlag(r, c) {
+            if (!gameActive || board[r][c].revealed) return;
+            
+            board[r][c].flagged = !board[r][c].flagged;
+            const el = board[r][c].element;
+            
+            if (board[r][c].flagged) {
+                el.innerText = '🚩';
+                flagsUsed++;
+            } else {
+                el.innerText = '';
+                flagsUsed--;
+            }
+            updateMineDisplay();
+        }
+
+        function revealCell(r, c) {
+            const cell = board[r][c];
+            if (cell.revealed || cell.flagged) return;
+
+            cell.revealed = true;
+            revealedCount++;
+            cell.element.classList.remove('cell-hidden');
+            cell.element.classList.add('cell-revealed');
+
+            if (cell.neighborCount > 0) {
+                cell.element.innerText = cell.neighborCount;
+                cell.element.classList.add(`num-${cell.neighborCount}`);
+            } else {
+                const neighbors = getNeighbors(r, c);
+                neighbors.forEach(n => revealCell(n.r, n.c));
+            }
+        }
+
+        function gameOver(win, hitR, hitC) {
+            gameActive = false;
+            clearInterval(timerInterval);
+            faceEl.innerText = win ? '😎' : '😵';
+
+            board.forEach((row, r) => {
+                row.forEach((cell, c) => {
+                    if (cell.mine) {
+                        cell.element.innerText = '💣';
+                        cell.element.classList.remove('cell-hidden');
+                        cell.element.classList.add('cell-revealed');
+                        if (r === hitR && c === hitC) {
+                            cell.element.classList.add('mine-hit');
+                        }
+                    } else if (cell.flagged && !cell.mine) {
+                        cell.element.innerText = '❌';
+                    }
+                });
+            });
+
+            if (win) {
+                mineCountEl.innerText = 'WIN';
+            }
+        }
+
+        resetBtn.addEventListener('click', initGame);
+        initGame();
+    </script>
+</body>
+</html>
